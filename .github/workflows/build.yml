@@ -1,0 +1,89 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: 4.7.2
+
+jobs:
+  export:
+    name: Export ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            preset: Windows Desktop
+            export_path: build/windows/FFZ.exe
+            artifact: FFZ-windows
+          - name: linux
+            preset: Linux/X11
+            export_path: build/linux/FFZ.x86_64
+            artifact: FFZ-linux
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Godot
+        uses: chickensoft-games/setup-godot@v1
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          use-dotnet: false
+          include-templates: true
+
+      - name: Import project
+        run: godot --headless --path . --import
+
+      - name: Export
+        run: |
+          mkdir -p "$(dirname "${{ matrix.export_path }}")"
+          godot --headless --path . --export-release "${{ matrix.preset }}" "${{ matrix.export_path }}"
+
+      - name: Verify build
+        run: |
+          test -f "${{ matrix.export_path }}" || { echo "Export produced no file"; exit 1; }
+          ls -lh "${{ matrix.export_path }}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: build/${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Attach to release
+    needs: export
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Zip builds
+        run: |
+          cd artifacts/FFZ-windows && zip -r ../../FFZ-windows.zip . && cd ../..
+          cd artifacts/FFZ-linux && zip -r ../../FFZ-linux.zip . && cd ../..
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            FFZ-windows.zip
+            FFZ-linux.zip
+          generate_release_notes: true
